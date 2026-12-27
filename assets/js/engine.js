@@ -60,7 +60,7 @@ float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i)
 const HAIR_VS = () => `
 layout(location=0) in vec2 aUV; layout(location=1) in vec4 aS; layout(location=2) in vec4 aT;
 uniform mat4 uVP,uModel; uniform vec3 uEye; uniform float uTime,uFrizz,uW,uTop,uBot,uClumps,uPull,uPix,uThick,uOpen,uOpenC,uWind,uDepth,uGrow,uTwist,uTaper,uSplit,uWave;
-uniform vec4 uIron; uniform sampler2D uSmooth; uniform vec4 uSmoothBox; uniform bool uUseSmooth; uniform int uShape; uniform sampler2D uPath; uniform float uPathN; uniform vec2 uFrange; uniform float uDebut; uniform bool uFen; uniform vec4 uSw; uniform vec3 uHaut; // uHaut : axe fixe, pour une mèche qui s'enroule sans pincement
+uniform vec4 uIron; uniform sampler2D uSmooth; uniform vec4 uSmoothBox; uniform bool uUseSmooth; uniform int uShape; uniform sampler2D uPath; uniform float uPathN; uniform vec2 uFrange; uniform float uDebut; uniform bool uFen; uniform vec4 uSw; uniform vec3 uHaut,uBoucle; // uHaut : axe fixe, pour une mèche qui s'enroule sans pincement
 uniform float uBord; out float vSide; out float vAlpha; out vec2 vBord;
 ${NOISE}
 #ifdef SOMMET
@@ -85,9 +85,14 @@ vec3 strand(float v){
     float prof=mix(1.,smoothstep(0.,.10,v)*(1.-uTaper*smoothstep(.55,1.,v)),step(.001,uTaper));
     if(uFen){ float lo=(v-uDebut)/max(uGrow-uDebut,.001); prof=smoothstep(0.,.16,lo)*(1.-uTaper*smoothstep(.62,1.,lo)); } // uFen : la mèche glisse le long du chemin
     float ang=aS.x*6.2831+uTwist*v+ .5*sin(v*5.+a*6.28), r=sqrt(aS.y)*uW*prof*pathW(v)*(1.+.10*sin(v*9.+b*6.));
-    float f=uFrizz*(1.-smoothAt(c.xy)); g_f=f;
-    r*=1.+f*(.35+1.6*pow(aT.x,6.));
-    vec3 p=c+X*cos(ang)*r+Z*sin(ang)*r*uDepth;
+    float lis=smoothAt(c.xy), f=uFrizz*(1.-lis); g_f=f;
+    r*=1.+f*(.35+1.6*pow(aT.x,6.)); vec2 s=vec2(cos(ang),sin(ang))*r;
+    if(uBoucle.x>0.){ // uBoucle = rayon, tours (radians), resserrement : chaque mèche se referme et tourne en ressort
+      float k=(1.-lis)*smoothstep(.03,.34,v), ca=(cid+.5)/uClumps*6.2831+uTwist*v, ph=uBoucle.y*v+a*6.2831+(aT.z-.5)*.7;
+      vec2 m=vec2(cos(ca),sin(ca))*uW*prof*pathW(v)*(.30+.70*b);
+      s=mix(s,m+(s-m)*(1.-uBoucle.z),k)+vec2(sin(ph),cos(ph))*uBoucle.x*k*(.65+.7*h1(cid+17.));
+    }
+    vec3 p=c+X*s.x+Z*s.y*uDepth;
     float w=uWave*(.7+.8*aS.w); float q=f*uW*(.08+.50*pow(aT.x,3.));
     p+=(X*sin(w*.31*v+a*6.28)+Z*cos(w*.27*v+a*9.))*f*uW*.28;
     p+=X*q*sin(w*v+aT.z*6.28)+Z*q*cos(w*v+aT.w*6.28);
@@ -122,13 +127,19 @@ vec3 strand(float v){
   return vec3(x,y,z);
 }
 void main(){
-  float v=aUV.x*uGrow; float lg=uGrow-uDebut; if(uFrange.x+uFrange.y+uDebut>0.) v=mix(uDebut+lg*uFrange.x*aS.w,uGrow-lg*uFrange.y*aT.y*aT.y,aUV.x); // bouts effilés, chaque cheveu a sa longueur
+  float v=aUV.x*uGrow; float lg=uGrow-uDebut; if(uFrange.x+uFrange.y+uDebut>0.) v=mix(uDebut+lg*uFrange.x*sqrt(aS.w),uGrow-lg*uFrange.y*sqrt(aT.y),aUV.x); // bouts effilés : peu de cheveux vont jusqu'au bout
   float e=uShape==1&&v>.99?-.004:.004; // au bout du chemin, la tangente se prend en arrière
   vec3 q1=strand(v+e), q0=strand(v), p=q0;
   mat3 m=mat3(uModel); p=(uModel*vec4(p,1.)).xyz; vec3 T=normalize(m*(q1-q0))*sign(e);
   vec3 V=normalize(uEye-p); vec3 side=normalize(cross(T,V)+vec3(1e-5));
-  float dist=length(uEye-p), px=uPix*dist, w=uThick*(.65+.7*aT.y)*(1.-.75*smoothstep(.82,1.,aUV.x)*(uShape==1?1.:.3))*(uFen?smoothstep(0.,.07,aUV.x):1.);
+  float dist=length(uEye-p), px=uPix*dist, w=uThick*(.65+.7*aT.y)*(1.-.75*smoothstep(.82,1.,aUV.x)*(uShape==1?1.:.3))*(uFrange.x>0.?.2+.8*smoothstep(0.,.14,aUV.x):1.)*(uFen?smoothstep(0.,.07,aUV.x):1.);
+  
+#ifdef AVANT
+  float hw=max(w,px*.3); vAlpha=1.; // les échantillons multiples donnent la finesse, sans mélange
+#else
   float hw=max(w,px*.55); vAlpha=clamp(w/hw,.0,1.);
+#endif
+
   p+=side*aUV.y*(hw+uBord*px);
   float cid=floor(aS.x*uClumps+(aS.z-.5)*.7), cf=fract(aS.x*uClumps+(aS.z-.5)*.7);
   float cl=(1.-pow(abs(cf*2.-1.),2.5))*(.75+.5*h1(cid+7.));
@@ -142,18 +153,19 @@ void main(){
 }`;
 // Kajiya-Kay à deux reflets, masse plus sombre au fond et entre les mèches
 const TEINTE = `
-uniform vec3 uRoot,uTip,uSpecA,uSpecB,uL1,uL1c,uL2,uL2c,uL3,uL3c; uniform float uRough,uAmb,uExpo,uShape2,uOmbreK; uniform vec4 uShade,uOmbre; uniform vec2 uFog;
+uniform vec3 uRoot,uTip,uSpecA,uSpecB,uL1,uL1c,uL2,uL2c,uL3,uL3c; uniform float uRough,uAmb,uExpo,uShape2,uOmbreK,uCreux; uniform vec4 uShade,uOmbre; uniform vec2 uFog;
 vec3 teinte(vec3 P,vec3 T,vec4 S,float v,float f,float cl){
   f=clamp(f,0.,1.); vec3 V=normalize(uEye-P), n=V-dot(V,T)*T, N=normalize(n), c=vec3(0);
   float j=(S.z-.5)*mix(.13,.34,f)+(cl-.6)*.12, k=mix(1.,.20,f)*uRough, m=mix(1.,.26,f)*smoothstep(.12,.55,length(n));
-  vec3 base=mix(uRoot,uTip,.55*S.z+.35*v), Ta=normalize(T+N*(.05+j)), Tb=normalize(T+N*(-.11+j*1.5));
+  vec3 base=mix(uRoot,uTip,.55*S.z+.35*v); if(uShape2>.5) base+=vec3(.052,.025,.012)*max(smoothstep(.72,1.,v),1.-smoothstep(0.,.14,v)); // la lumière traverse les pointes fines
+  vec3 Ta=normalize(T+N*(.05+j)), Tb=normalize(T+N*(-.11+j*1.5));
   for(int i=0;i<3;i++){
     vec3 lc=i==0?uL1c:i==1?uL2c:uL3c; if(lc.x+lc.y<=0.) continue;
     vec3 L=normalize((i==0?uL1:i==1?uL2:uL3)-P), H=normalize(L+V); float tl=dot(T,L), a=dot(Ta,H), b=dot(Tb,H);
     float d=sqrt(max(0.,1.-tl*tl))*(.25+.75*max(0.,dot(N,L)));
     c+=lc*(base*d*1.6+(uSpecA*pow(max(0.,1.-a*a),(i==0?340.:i==1?210.:420.)*k)*(.25+.75*S.w)+uSpecB*pow(max(0.,1.-b*b),(i==0?85.:60.)*k)*(.35+.65*S.z))*m);
   }
-  float occ=uShape2>.5? mix(.10,1.,smoothstep(.0,1.,S.y))*(.55+.45*cl) : mix(.06,1.,pow(S.y,1.6))*(.34+.66*cl);
+  float occ=uShape2>.5? mix(.10,1.,smoothstep(.0,1.,S.y))*(.55+.45*cl) : mix(.06,1.,pow(S.y,uCreux))*(.34+.66*cl);
   c=c*occ*(.70+.60*n1(S.x*4000.+v*70.))+base*uAmb*occ;
   c*=mix(1.,smoothstep(uShade.x,uShade.y,P.x),uShade.z); // assombrit le côté du texte
   if(uOmbreK>0.){ vec2 q=(P.xy-uOmbre.xy)/uOmbre.zw; c*=1.-uOmbreK*exp(-pow(dot(q,q),1.6)); } // objet posé devant
@@ -178,24 +190,25 @@ void main(){
   o=vec4(c*(.80+.20*(1.-vSide*vSide))*a,a);
 }`;
 
-export function Hair(gl, count, seg = 40, seed = 7, sommet = false) {
-  const D = sommet ? '#define SOMMET\n' : '', pr = program(gl, D + HAIR_VS(), D + HAIR_FS), R = rng(seed), vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+// avant : brins opaques, du premier plan vers le fond ; la carte saute ce qui est caché (2,5 fois plus rapide). Demande le multi-échantillonnage.
+export function Hair(gl, count, seg = 40, seed = 7, sommet = false, avant = false) {
+  const D = (sommet ? '#define SOMMET\n' : '') + (avant ? '#define AVANT\n' : ''), pr = (gl.meches ||= {})[D] ||= program(gl, D + HAIR_VS(), D + HAIR_FS), R = rng(seed), vao = gl.createVertexArray(); gl.bindVertexArray(vao);
   const uv = new Float32Array((seg + 1) * 4); for (let i = 0; i <= seg; i++) uv.set([i / seg * .995, -1, i / seg * .995, 1], i * 4);
   const buf = (d, l, s, div) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, s, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(l, div); };
   buf(uv, 0, 2, 0);
   const S = new Float32Array(count * 4), T = new Float32Array(count * 4);
-  // du fond vers l'avant : le test de profondeur rejette peu et les bords restent fins
+  // sinon du fond vers l'avant : les bords mélangés restent fins
   const g = .6180339887; let x = R();
-  for (let i = 0; i < count; i++) { x = (x + g) % 1; S.set([(x + (R() - .5) * 24 / count + 1) % 1, (i + R()) / count, R(), R()], i * 4); T.set([R(), R(), R(), R()], i * 4); }
+  for (let i = 0; i < count; i++) { x = (x + g) % 1; const u = (x + (R() - .5) * 24 / count + 1) % 1, k = (i + R()) / count; S.set([u, avant ? 1 - k : k, R(), R()], i * 4); T.set([R(), R(), R(), R()], i * 4); }
   buf(S, 1, 4, 1); buf(T, 2, 4, 1); gl.bindVertexArray(null);
   const blank = texture(gl, null, { w: 1, h: 1, data: new Uint8Array(4) });
   const def = { uModel: M4.trs([0, 0, 0]), uTime: 0, uFrizz: 1, uW: 4, uTop: 1.6, uBot: -1.6, uClumps: 46, uPull: .5, uPix: .001, uBord: 0, uThick: .0016, uOpen: 0, uOpenC: 0, uWind: 1, uDepth: .3, uGrow: 1, uTwist: 0, uTaper: 0, uSplit: 0, uWave: 34,
-    uIron: [0, 0, 0, 1], uSmooth: blank, uSmoothBox: [0, 0, 1, 1], uUseSmooth: false, uShape: 0, uShape2: 0, uPath: blank, uPathN: 2, uHaut: [0, 0, 0], uFrange: [0, 0], uDebut: 0, uFen: false, uSw: [0, 0, 0, 1.5],
+    uIron: [0, 0, 0, 1], uSmooth: blank, uSmoothBox: [0, 0, 1, 1], uUseSmooth: false, uShape: 0, uShape2: 0, uPath: blank, uPathN: 2, uHaut: [0, 0, 0], uBoucle: [0, 0, 0], uFrange: [0, 0], uDebut: 0, uFen: false, uSw: [0, 0, 0, 1.5],
     uRoot: [.0060, .0034, .0024], uTip: [.025, .0132, .0078], uSpecA: [.65, .455, .275], uSpecB: [.225, .115, .055], uL1: [-1.0, 1.7, 3.4], uL1c: [1, .95, .88], uL2: [2.8, -2.2, 2.6], uL2c: [.26, .16, .09], uL3: [0, 9, -9], uL3c: [0, 0, 0],
-    uRough: 1, uAmb: .35, uExpo: 1, uFade: 1, uShade: [0, 1, 0, 0], uOmbre: [0, 0, 1, 1], uOmbreK: 0, uFog: [-99, -98] };
+    uRough: 1, uAmb: .35, uExpo: 1, uFade: 1, uShade: [0, 1, 0, 0], uOmbre: [0, 0, 1, 1], uOmbreK: 0, uFog: [-99, -98], uCreux: 1.6 }; // uCreux : à quelle vitesse la masse s'assombrit derrière les premiers cheveux
   return { count, draw(o, n = count) {
     pr.use(); pr.set({ ...def, ...o, uShape2: o.uShape || 0 }); gl.bindVertexArray(vao);
-    gl.enable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.CULL_FACE);
+    gl.enable(gl.DEPTH_TEST); avant ? gl.disable(gl.BLEND) : gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.CULL_FACE);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (seg + 1) * 2, n); gl.disable(gl.BLEND); gl.bindVertexArray(null);
   } };
 }
@@ -268,6 +281,16 @@ export const STUDIO_LIGHTS = (sweep = null, k = 1) => [
   [-2.30, .16, .1, 1.1, [1, .84, .64], 1.9 * k, .07], [2.30, .16, .1, 1.1, [1, .84, .64], 1.9 * k, .07],
   [0, .30, 1.15, .20, [1, .95, .9], 1.1 * k, .10], sweep || [0, .1, 0, .1, [0, 0, 0], 0, 0]];
 
+/* Ombre douce d'une mèche posée devant un fond clair : le chemin, flouté une seule fois. P : [x, y, z, largeur] */
+export function Ombre(gl, P, w, flou = .06) {
+  const pr = (gl.ombre ||= program(gl, 'uniform mat4 uVP,uModel; uniform vec4 uBoite; out vec2 q; void main(){ q=vec2(gl_VertexID&1,gl_VertexID>>1); gl_Position=uVP*(uModel*vec4(uBoite.xy+q*uBoite.zw,0.,1.)); }', 'in vec2 q; out vec4 o; uniform sampler2D uT; uniform float uK; void main(){ o=vec4(0,0,0,texture(uT,q).a*uK); }'));
+  const m = w * 1.6 + flou * 3, X = P.map(p => p[0]), Y = P.map(p => p[1]), x0 = Math.min(...X) - m, y0 = Math.min(...Y) - m, W = Math.max(...X) + m - x0, H = Math.max(...Y) + m - y0, k = 256 / Math.max(W, H), c = document.createElement('canvas'), x = c.getContext('2d');
+  c.width = Math.ceil(W * k); c.height = Math.ceil(H * k); x.shadowColor = '#000'; x.shadowBlur = flou * k * 2; x.shadowOffsetX = 4096; x.lineCap = 'round';
+  x.beginPath(); for (const p of P) { x.moveTo((p[0] - x0) * k - 4096, (p[1] - y0) * k); x.arc((p[0] - x0) * k - 4096, (p[1] - y0) * k, Math.max(.01, w * p[3] * k), 0, 6.2832); } x.fill();
+  const t = texture(gl, c), vao = gl.createVertexArray();
+  return { draw(u) { pr.use(); pr.set({ uModel: M4.trs([0, 0, 0]), uK: .3, ...u, uT: t, uBoite: [x0, y0, W, H] }); gl.bindVertexArray(vao); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.disable(gl.BLEND); gl.bindVertexArray(null); } };
+}
+
 /* Ombre de contact sur le sol (y = 0) sous un objet de rayon 1. */
 export function Shadow(gl) {
   const pr = program(gl, 'uniform mat4 uVP,uModel; out vec2 q; void main(){ vec2 c[4]=vec2[4](vec2(-1,-1),vec2(1,-1),vec2(-1,1),vec2(1,1)); q=c[gl_VertexID]*5.; gl_Position=uVP*(uModel*vec4(q.x,.002,q.y,1.)); }', 'in vec2 q; out vec4 o; uniform float uK,uSoft; void main(){ float d=max(0.,length(q)-.86); o=vec4(0,0,0,uK*(.72*exp(-d*9./uSoft)+.28*exp(-d*1.7/uSoft))*smoothstep(5.,3.,length(q))); }');
@@ -321,7 +344,9 @@ vec4 lis(vec2 p){ vec4 m=texture(uT,p); if(uAA<.5) return m; vec2 e=1./vec2(text
   if(hi-lo<.12) return m; vec2 r=vec2(-(a+b-c-d),a+c-b-d); r=clamp(r/(min(abs(r.x),abs(r.y))+max((a+b+c+d)*.03,.008)),-6.,6.)*e;
   vec4 s=.5*(texture(uT,p-r/6.)+texture(uT,p+r/6.)), t=s*.5+.25*(texture(uT,p-r*.5)+texture(uT,p+r*.5)); float k=LU(t); return k<lo||k>hi?s:t; }
 vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
-void main(){ vec4 t=lis(u); vec2 hq=(u-uHalo.xy)/uHalo.zw; vec3 c=t.rgb+mix(uBg,uBgC,exp(-dot(hq,hq)))*(1.-clamp(t.a,0.,1.)); c+=(texture(uB,u).rgb*.55+texture(uB2,u).rgb*.45)*uBloom; vec2 d=u-.5; c*=1.-uVig*smoothstep(.1,.9,dot(d,d)*2.); c=aces(c*uExpo); c=pow(c,vec3(1./2.2)); float l=dot(c,vec3(.3,.6,.1)); c=mix(vec3(l),c,uSat);
+void main(){ vec4 t=lis(u); vec2 hq=(u-uHalo.xy)/uHalo.zw; vec2 d=u-.5; float al=clamp(t.a,0.,1.), vi=(1.-uVig*smoothstep(.1,.9,dot(d,d)*2.))*uExpo; vec3 bl=(texture(uB,u).rgb*.55+texture(uB2,u).rgb*.45)*uBloom;
+ // le fond et l'objet se mélangent après la courbe de tons : un cheveu garde sa finesse, même sur un fond clair
+ vec3 c=mix(pow(aces((mix(uBg,uBgC,exp(-dot(hq,hq)))+bl)*vi),vec3(1./2.2)),pow(aces((t.rgb/max(t.a,.004)+bl)*vi),vec3(1./2.2)),al); float l=dot(c,vec3(.3,.6,.1)); c=mix(vec3(l),c,uSat);
  vec3 g=fract(vec3(gl_FragCoord.xyx)*.1031+uSeed*.137); g+=dot(g,g.yzx+33.33); c+=(fract((g.x+g.y)*g.z)-.5)*uGrain; o=vec4(c,1); }`;
 // rendu léger, affichage net : chaque image calculée est décalée d'une fraction de pixel et remplit une grille plus fine
 const TEMPS_FS = `in vec2 u; out vec4 o; uniform sampler2D uT,uH; uniform vec2 uJ; uniform float uK;
@@ -335,7 +360,7 @@ export function Stage(gl, w, h, { msaa = 4, half = true } = {}) {
   const st = {
     // W, H : image calculée ; LW, LH : grille d'affichage
     resize(W, H, ech = msaa, LW = W, LH = H) {
-      while (kill.length) kill.pop()(); S = { w: W, h: H, LW, LH }; const n = Math.min(msaa = ech, gl.getParameter(gl.MAX_SAMPLES)), rb = (d, f) => { gl.bindRenderbuffer(gl.RENDERBUFFER, d); n ? gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, f, W, H) : gl.renderbufferStorage(gl.RENDERBUFFER, f, W, H); };
+      while (kill.length) kill.pop()(); S = { w: W, h: H, LW, LH }; const n = msaa = Math.min(ech, gl.getInternalformatParameter(gl.RENDERBUFFER, F[0], gl.SAMPLES)[0] || 0), rb = (d, f) => { gl.bindRenderbuffer(gl.RENDERBUFFER, d); n ? gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, f, W, H) : gl.renderbufferStorage(gl.RENDERBUFFER, f, W, H); };
       S.res = tgt(W, H); if (!n) { const d = gl.createRenderbuffer(); S.ms = S.res.f; gl.bindFramebuffer(gl.FRAMEBUFFER, S.ms); rb(d, gl.DEPTH_COMPONENT24); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, d); kill.push(() => gl.deleteRenderbuffer(d)); } else {
       S.ms = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, S.ms); const c = gl.createRenderbuffer(), d = gl.createRenderbuffer();
       rb(c, F[0]); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, c);
@@ -355,7 +380,7 @@ export function Stage(gl, w, h, { msaa = 4, half = true } = {}) {
       if (u.uBloom > 0) { st.quad(blur, { uT: src, uD: [1.3 / S.a.w, 0], uTh: u.uTh }, S.a); st.quad(blur, { uT: S.a.t, uD: [0, 1.3 / S.a.h], uTh: 0 }, S.b); st.quad(blur, { uT: S.b.t, uD: [1.6 / S.c.w, 0], uTh: 0 }, S.c); st.quad(blur, { uT: S.c.t, uD: [0, 1.6 / S.c.h], uTh: 0 }, S.d); }
       st.quad(fin, { uT: src, uB: S.b.t, uB2: S.d.t, ...u }, null);
     },
-    get size() { return S; }, tgt,
+    get size() { return S; }, get ech() { return msaa; }, tgt,
   };
   st.resize(w, h); return st;
 }

@@ -81,12 +81,13 @@
   </ul>
 </section>
 
-<section class="page ivoire manifeste" data-nav="jour">
-  <blockquote>
-    <p data-mots>Quand tes cheveux ne te ressemblent plus, c’est toi qui ne te reconnais plus.</p>
-    <footer>Anissa, fondatrice de SOCHOÜ</footer>
-  </blockquote>
-  <canvas class="fil" aria-hidden="true"></canvas>
+<section class="scene manifeste" id="promesse" data-nav="jour">
+  <div class="colle">
+    <blockquote>
+      <p data-mots>Quand tes cheveux ne te ressemblent plus, c’est toi qui ne te reconnais plus.</p>
+      <footer>Anissa, fondatrice de SOCHOÜ</footer>
+    </blockquote>
+  </div>
 </section>
 
 <section class="page ivoire soins" id="soins" data-nav="jour">
@@ -140,8 +141,12 @@
       <li><h3>La crème</h3><p>Applique la crème de traitement partout, à 1&nbsp;cm des racines.</p></li>
       <li><h3>La pose</h3><p>45&nbsp;minutes sous bonnet chauffant, ou 1&nbsp;h&nbsp;30 sous cellophane et charlotte.</p><div class="minuteur" aria-hidden="true">45:00</div></li>
       <li><h3>Le fer</h3><p>Passe le fer mèche par mèche, sur de très fines mèches.</p></li>
-      <li class="matin"><h3><b>5</b> minutes chrono le matin</h3><p>Jusqu’à 4&nbsp;mois, quand le protocole est respecté. Une vidéo t’accompagne pas à pas, par QR&nbsp;code.</p></li>
     </ol>
+    <div class="matin">
+      <p class="etat" aria-hidden="true"><span>Avant</span><span>Après</span></p>
+      <h3><b>5</b> <span>minutes</span> <span>chrono</span> <span>le matin.</span></h3>
+      <div class="matin-suite"><p>Jusqu’à 4&nbsp;mois, quand le protocole est respecté. Une vidéo t’accompagne pas à pas, par QR&nbsp;code.</p><button class="btn" type="button" data-ajout="kit250">Acheter le kit, 52,90&nbsp;€</button></div>
+    </div>
     <div class="jauge" aria-hidden="true"><i></i></div>
   </div>
 </section>
@@ -192,9 +197,9 @@
   </div>
 </section>
 
-<section class="page cuivre diagnostic" id="diagnostic" data-nav="nuit">
+<section class="scene diagnostic" id="diagnostic" data-nav="nuit">
   <div class="diag">
-    <h2>Quel soin pour toi&nbsp;?</h2>
+    <div class="diag-tete"><h2>Quel soin pour toi&nbsp;?</h2><p class="temoin">La mèche change avec tes réponses.</p></div>
     <div class="diag-corps" aria-live="polite"><noscript><p>Le diagnostic complet est sur <a href="https://ma.sochoucosmetics.com/page-accueil">ma.sochoucosmetics.com</a>.</p></noscript></div>
   </div>
 </section>
@@ -246,16 +251,23 @@
     <a class="btn" href="https://www.sochoucosmetics.com/pages/espace-pro" target="_blank" rel="noopener">Ouvrir l’espace pro</a>
   </div>
 </section>
+
+<section class="scene final" id="final" data-nav="nuit">
+  <div class="colle">
+    <div class="grand-logo" role="img" aria-label="SOCHOÜ"></div>
+    <div class="final-texte">
+      <h2>Tellement SOCHOÜ. Tellement VOUS.</h2>
+      <div class="actions"><button class="btn" type="button" data-ajout="kit250">Acheter le kit, 52,90&nbsp;€</button><a class="lien" href="#diagnostic">Faire mon diagnostic</a></div>
+    </div>
+  </div>
+</section>
 </main>
 
 <footer class="page noir pied" data-nav="nuit">
-  <canvas class="fil" aria-hidden="true"></canvas>
-  <p class="slogan">Tellement SOCHOÜ. Tellement VOUS.</p>
   <div class="pied-liens">
     <a href="#soins">Les soins</a><a href="#methode">La méthode</a><a href="#diagnostic">Diagnostic</a><a href="#questions">Questions</a>
     <a href="https://www.sochoucosmetics.com/pages/contact" target="_blank" rel="noopener">Contact</a><a href="https://www.instagram.com/sochoucosmetics_ta_coach/" target="_blank" rel="noopener">Instagram</a><a href="https://www.facebook.com/p/CHO%C3%9C-Cosmetics-61576182523548/" target="_blank" rel="noopener">Facebook</a>
   </div>
-  <div class="grand-logo" role="img" aria-label="SOCHOÜ"></div>
   <p class="mention">Concept de refonte, non officiel. La boutique officielle est sur <a href="https://www.sochoucosmetics.com/" target="_blank" rel="noopener">sochoucosmetics.com</a>, où se font les commandes.</p>
 </footer>
 
