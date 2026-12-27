@@ -48,13 +48,21 @@ const VH = 2 * Math.tan(.25) * 5, toile = $('#scene'), E = {}, GW = 72, GH = 40;
 const chaleur = { s: new Float32Array(GW * GH), o: new Uint8Array(GW * GH), x: 9, y: 9, v: 0, dernier: -9, vu: false };
 let gl, st, cheveux, niveau = 0, asp = 1, etroit = false, cadence = [];
 
-// trois réglages : carte dédiée, puce intégrée ou téléphone, machine lente
-const reglage = () => (innerWidth < 900 ? [[2, 3400, 64, 4], [1.6, 2000, 60, 0], [1.35, 1300, 46, 0]] : [[1.5, 8200, 76, 4], [1, 3600, 64, 0], [.8, 2200, 48, 0]])[niveau];
+// [densité affichée, densité calculée, brins, segments, échantillons], du plus beau au plus léger ; COUT : durée relative d'une image
+const reglage = () => (innerWidth < 900 ? [[2.5, 2.5, 5200, 64, 4], [2.5, 1.9, 3800, 60, 4], [2.5, 1.6, 2800, 54, 0], [2.25, 1.2, 2000, 46, 0]] : [[1.5, 1.5, 8200, 76, 4], [1.5, 1.25, 5000, 68, 4], [1.5, 1, 3600, 64, 0], [1.25, .8, 2200, 48, 0]])[niveau], COUT = [1.6, 1, .5, .3];
+const DIM = [1, 1], J = [0, 0]; // taille calculée ; décalage de la caméra, en fraction de pixel
 function taille() {
-  const w = innerWidth, h = Math.max(innerHeight, toile.clientHeight), [cap, , , ms] = reglage(), d = Math.min(devicePixelRatio, cap);
-  asp = w / h; etroit = asp < .9; toile.width = Math.round(w * d); toile.height = Math.round(h * d); st.resize(toile.width, toile.height, ms); E.bord = ms ? 0 : .5;
+  const w = document.documentElement.clientWidth, h = toile.clientHeight, [cap, calc, , , ms] = reglage(), a = Math.min(devicePixelRatio, cap), d = Math.min(a, calc);
+  E.w = toile.clientWidth; E.h = h; asp = w / h; etroit = asp < .9; toile.width = Math.round(w * a); toile.height = Math.round(h * a); DIM[0] = Math.round(w * d); DIM[1] = Math.round(h * d); st.resize(...DIM, ms, toile.width, toile.height); E.ms = ms; E.bord = ms ? 0 : .5; place();
 }
-function densite() { const [, n, seg] = reglage(); cheveux = Hair(gl, n, seg, 7, true); E.meche = Hair(gl, Math.round(n * .45), 130, 5, true); }
+// hauteur où commence le texte, en part d'écran : sur téléphone, le produit tient au-dessus
+function place() { E.duo = $('.duo h2').offsetTop / toile.clientHeight; E.fin = $('.botox-fin').offsetTop / toile.clientHeight; }
+// trois vraies images chronométrées : la machine choisit elle-même son réglage
+function etalonne() {
+  const px = new Uint8Array(4), T = []; for (let i = 0; i < 4; i++) { const t0 = performance.now(); st.begin(); scenes[0].dessine(0, i / 60, .016); st.resolve(); st.finish({}, st.melange(J, 1)); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); T.push(performance.now() - t0); }
+  const ms = E.mesure = Math.min(...T.slice(1)) / COUT[niveau], n = COUT.findIndex(c => ms * c < 16), v = n < 0 ? 3 : n; if (v !== niveau) { niveau = v; taille(); densite(); }
+}
+function densite() { const [, , n, seg] = reglage(); cheveux = Hair(gl, n, seg, 7, true); E.meche = Hair(gl, Math.round(n * .45), 130, 5, true); }
 
 function demarre() {
   gl = toile.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
@@ -63,10 +71,9 @@ function demarre() {
   if (innerWidth < 900 || /intel|iris|mali|adreno|powervr|radeon(\(tm\))? graphics/i.test(puce)) niveau = 1;
   try { st = Stage(gl, 4, 4, { msaa: 0 }); taille(); densite(); } catch (e) { console.info('3D indisponible', e.message); return gl = null, root.classList.add('sans-gl'), pret(); }
   E.lisse = texture(gl, null, { w: GW, h: GH, i: gl.R8, f: gl.RED, data: chaleur.o });
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); etalonne(); document.fonts.ready.then(place);
   image(url('label1.webp')).then(async a => { const b = await image(url('label2.webp')); E.b1 = bottle250(gl, texture(gl, a)); E.b2 = bottle250(gl, texture(gl, b)); });
   root.classList.add('gl'); pret();
-  let lw = innerWidth, lh = innerHeight; addEventListener('resize', () => { if (innerWidth !== lw || Math.abs(innerHeight - lh) > 140) { lw = innerWidth; lh = innerHeight; taille(); } });
   toile.addEventListener('webglcontextlost', e => { e.preventDefault(); root.classList.replace('gl', 'sans-gl'); gl = null; });
 }
 const depart = { t: null }; function pret() { const go = () => { root.classList.add('pret'); depart.t = performance.now(); }; root.classList.contains('intro') ? setTimeout(go, 1250) : requestAnimationFrame(go); sessionStorage.vu = 1; }
@@ -94,11 +101,11 @@ const balayage = (a, k = 3.2) => [a, .10, .1, 1.1, [1, .97, .9], k, .07];
 
 const scenes = [
   { el: $('#accueil'), dessine(p, t, dt) {
-    const vw = VH * asp, cam = camera([0, 0, 5], [0, 0, 0], .5, toile.width, toile.height), i = depart.t ? step(0, 2.6, (performance.now() - depart.t) / 1000) : 0;
+    const vw = VH * asp, cam = camera([0, 0, 5], [0, 0, 0], .5, ...DIM, ...J), i = depart.t ? step(0, 2.6, (performance.now() - depart.t) / 1000) : 0;
     const o = step(.14, .60, p), tout = step(.02, .2, p), lum = step(0, .35, i); lisseur(t, dt, vw, p < .12 && i > .9);
     let halo = {};
     if (o > .002 && E.b2) {
-      const s = etroit ? Math.min(.195, vw * .72 / 4.4) : Math.min(.262, vw * .84 / 4.4), y = etroit ? -.36 : -1.0, r = mix(-.5, .26, step(.2, 1, p)), k = step(.02, .55, o), z = -.7 + .25 * o, X = (a, b) => [(a * Math.cos(r * .5) + b * Math.sin(r * .5)) * s, y, z + (b * Math.cos(r * .5) - a * Math.sin(r * .5)) * s];
+      const bas = VH * (.5 - E.duo) * 1.09 + .11, haut = VH * (.5 - 78 / toile.clientHeight) * 1.09, s = etroit ? Math.min(.195, vw * .72 / 4.4, (haut - bas) / E.b1.height) : Math.min(.262, vw * .84 / 4.4), y = etroit ? Math.max(-.36, bas) : -1.0, r = mix(-.5, .26, step(.2, 1, p)), k = step(.02, .55, o), z = -.7 + .25 * o, X = (a, b) => [(a * Math.cos(r * .5) + b * Math.sin(r * .5)) * s, y, z + (b * Math.cos(r * .5) - a * Math.sin(r * .5)) * s];
       const L = STUDIO_LIGHTS(balayage(mix(-2.6, 2.2, step(.22, .95, p)))), u = { ...cam, uExpo: k, lights: L, uFloor: y, uMirrorFade: 4.2 };
       const A = M4.trs(X(-1.16, -.3), .16 + r, 0, s), B = M4.trs(X(1.14, .35), -.06 + r, 0, s);
       E.b1.draw({ ...u, uModel: A, uMirror: 1 }); E.b2.draw({ ...u, uModel: B, uMirror: 1 }); E.b1.draw({ ...u, uModel: A }); E.b2.draw({ ...u, uModel: B });
@@ -115,15 +122,15 @@ const scenes = [
     return halo;
   } },
   { el: $('#methode'), dessine(p, t, dt) {
-    const vw = VH * asp, z = mix(4.2, 5, step(0, .3, p)), cam = camera([mix(-.25, .1, p), 0, z], [mix(-.12, 0, p), 0, 0], .5, toile.width, toile.height); lisseur(t, dt, vw, false);
+    const vw = VH * asp, z = mix(4.2, 5, step(0, .3, p)), cam = camera([mix(-.25, .1, p), 0, z], [mix(-.12, 0, p), 0, 0], .5, ...DIM, ...J); lisseur(t, dt, vw, false);
     const mouille = step(.12, .2, p) * (1 - step(.62, .7, p)), chaud = step(.40, .5, p) * (1 - step(.6, .68, p)), Y = mix(VH * .75, -VH * .85, step(.63, .82, p)), fin = step(.8, .86, p);
     const f = mix(1, .7, step(.02, .2, p)) * mix(1, .75, step(.22, .4, p)) * mix(1, .8, step(.42, .58, p));
-    const pos = [0, 1].map(i => { const d = .02 + i * .2, e = step(d - .02, d + .07, p), s = step(d + .155, d + .225, p); return [e * (1 - s), (1 - e) * -VH * .9 + s * VH * .95]; }), dev = pos[0][0] > pos[1][0] ? 0 : 1, bx = etroit ? 0 : vw * .19, y0 = etroit ? .16 : -.02, by = y0 + pos[dev][1], bs = etroit ? .112 : .205;
-    if (E.b2) [E.b1, E.b2].forEach((b, i) => pos[i][0] > .001 && b.draw({ ...cam, uModel: M4.trs([bx, y0 + pos[i][1] - 3.6 * bs, .85], mix(-.6, .5, step(.02 + i * .2, .24 + i * .2, p)), .05 + .02 * Math.sin(t * .8), bs), lights: STUDIO_LIGHTS(balayage(mix(-2, 2, step(.02 + i * .2, .22 + i * .2, p)))) }));
+    const pos = [0, 1].map(i => { const d = .02 + i * .2, e = step(d - .02, d + .07, p), s = step(d + .155, d + .225, p); return [e * (1 - s), etroit ? 0 : (1 - e) * -VH * .9 + s * VH * .95, etroit ? (1 - e - s) * vw * 1.1 : 0]; }), dev = pos[0][0] > pos[1][0] ? 0 : 1, bx = (etroit ? 0 : vw * .19) + pos[dev][2], y0 = etroit ? .16 : -.02, by = y0 + pos[dev][1], bs = etroit ? .112 : .205;
+    if (E.b2) [E.b1, E.b2].forEach((b, i) => pos[i][0] > .001 && b.draw({ ...cam, uModel: M4.trs([bx - pos[dev][2] + pos[i][2], y0 + pos[i][1] - 3.6 * bs, .85], mix(-.6, .5, step(.02 + i * .2, .24 + i * .2, p)), .05 + .02 * Math.sin(t * .8), bs), lights: STUDIO_LIGHTS(balayage(mix(-2, 2, step(.02 + i * .2, .22 + i * .2, p)))) }));
     cheveux.draw({ ...cam, uBord: E.bord, uTime: t, uFrizz: f, uOmbre: [bx + .05, by - .04, bs * 2.1, bs * 4.8], uOmbreK: .82 * pos[dev][0], uW: vw * 1.35, uTop: VH * .72, uBot: -VH * .72, uClumps: Math.round(vw * mix(9.6, 8.2, mouille)), uPull: mix(.5, .95, mouille), uThick: .0021, uIron: [0, Y, .12, 1],
       uRough: mix(1, 1.9, mouille), uRoot: [mix(.006, .0035, mouille), mix(.0034, .002, mouille), mix(.0024, .0015, mouille)], uL1: [mix(-1, .8, fin), mix(1.7, mix(1.9, .9, Math.sin(t * .5) * .5 + .5), fin), 3.4], uL1c: [mix(1, 1.25, chaud), mix(.95, .8, chaud), mix(.88, .5, chaud)],
       uL3: [vw * .2, Y + .06, .5], uL3c: (h => [1.7 * h, 1.1 * h, .6 * h])(step(.635, .66, p) * (1 - step(.79, .82, p))), uShade: etroit ? [0, 1, 0, 0] : [-vw * .8, vw * .12, .8, 0], uExpo: 1.1 });
-    const fer = $('.fer'), v = step(.635, .655, p) * (1 - step(.79, .815, p)); fer.style.opacity = v; fer.style.transform = `translateY(${(.5 - Y / VH) * innerHeight}px)`;
+    const fer = $('.fer'), v = step(.635, .655, p) * (1 - step(.79, .815, p)); fer.style.opacity = v; fer.style.transform = `translateY(${(.5 - Y / VH) * toile.clientHeight}px)`;
     $$('.gestes li').forEach((li, i) => { const a = i ? .02 + i * .2 : -.1, b = .02 + (i + 1) * .2, e = step(a, a + .035, p), s = i < 4 ? step(b - .035, b, p) : 0; montre(li, e * (1 - s), 60 * (1 - e) - 60 * s); });
     const m = Math.round(2700 * (1 - step(.45, .585, p))); $('.minuteur').textContent = `${String(m / 60 | 0).padStart(2, 0)}:${String(m % 60).padStart(2, 0)}`;
     $('.jauge').style.setProperty('--p', p); return {};
@@ -132,7 +139,8 @@ const scenes = [
     if (!E.pot?.draw) return {};
     // trois plans : macro sur la signature, pot entier qui tourne, retour de face
     const a = step(.04, .24, p), b = step(.24, .82, p), c = step(.8, .95, p), ry = mix(mix(.62, .1, a), -.34, b) + .46 * c + Math.sin(t * .4) * .02;
-    const dec = etroit ? 0 : -1.25, ey = mix(1.95, 1.75, a), dz = mix(etroit ? 7.4 : 5.2, etroit ? 21 : 11.4, a), hy = etroit ? mix(1.05, .22, a) : mix(1.62, 1.36, a), cam = camera([mix(etroit ? .1 : -.35, dec, a), ey, dz], [mix(etroit ? .1 : -1.05, dec, a), hy, 0], .32, toile.width, toile.height);
+    const tf = 2 * Math.tan(.16), part = Math.min(2.772 / (tf * 21), E.fin - .15), Df = 2.772 / (part * tf), d2 = step(.72, .83, p); // au dernier plan, le pot remonte au-dessus du texte
+    const dec = etroit ? 0 : -1.25, ey = mix(1.95, 1.75, a), dz = etroit ? mix(mix(7.4, 21, a), Df, d2) : mix(5.2, 11.4, a), hy = etroit ? mix(mix(1.05, .22, a), (Math.min(.532, E.fin - .035) - .5) * tf * Df, d2) : mix(1.62, 1.36, a), cam = camera([mix(etroit ? .1 : -.35, dec, a), ey, dz], [mix(etroit ? .1 : -1.05, dec, a), hy, 0], .32, ...DIM, ...J);
     const L = STUDIO_LIGHTS(balayage(mix(-2.4, 2.4, p) + Math.sin(t * .5) * .15, 3.4)), M = M4.trs([0, 0, 0], ry), k = step(0, .06, p) * .35 + .65, u = { ...cam, uModel: M, lights: L, uExpo: k };
     E.pot.draw({ ...u, uMirror: 1, uMirrorFade: 1.2 }); E.pot.draw(u);
     const pousse = step(.16, .5, p); // une mèche frisée s'enroule, puis se lisse soin après soin
@@ -146,10 +154,10 @@ const scenes = [
 
 /* ------------------------------------------------------------------ boucle */
 const nav = $('.nav'), zones = $$('[data-nav]'), barre = $('.barre'), paroles = $$('.paroles blockquote'), manifeste = $('.manifeste'), pied = $('.pied'), grand = $('.grand-logo');
-let py = scrollY, avantT = 0;
+let py = scrollY, avantT = 0, nf = 0, derniere = null;
 function defile() {
   const y = scrollY; if (Math.abs(y - py) > 6) { nav.classList.toggle('cachee', y > py && y > 300); py = y; }
-  const z = zones.find(e => { const r = e.getBoundingClientRect(); return r.top <= 40 && r.bottom > 40; }); nav.classList.toggle('jour', z?.dataset.nav === 'jour' && !nav.dataset.menu);
+  const z = zones.find(e => { const r = e.getBoundingClientRect(); return r.top <= 40 && r.bottom > 40; }); nav.classList.toggle('jour', z?.dataset.nav === 'jour' && !nav.dataset.menu); nav.classList.toggle('fond', !!z && !z.matches('.scene') && !nav.dataset.menu);
   const m0 = zones.find(e => { const r = e.getBoundingClientRect(); return r.top <= innerHeight * .8 && r.bottom > innerHeight * .8; }); barre.hidden = !m0 || !m0.matches('.resultats,.avis,.anissa,.rituels,.questions,.pro');
   const m = phrase.getBoundingClientRect(); if (mots.length && m.bottom > 0 && m.top < innerHeight) { const q = clamp((innerHeight * .82 - m.top) / (m.height + innerHeight * .28)); mots.forEach((s, i) => s.style.opacity = i / mots.length < q ? 1 : .14); }
   if (calme) { fils.forEach(f => f.trace(1)); return; }
@@ -159,16 +167,21 @@ function defile() {
 }
 function boucle(now) {
   requestAnimationFrame(boucle); const t = now / 1000, brut = t - avantT, dt = Math.min(.05, brut || .016); avantT = t; defile(); if (!gl) return;
+  if (toile.clientWidth !== E.w || toile.clientHeight !== E.h) taille();
   let vu = false;
   for (const s of scenes) {
     const r = s.el.getBoundingClientRect(); if (r.top < innerHeight * 2.5 && r.bottom > 0) s.avant?.();
     if (vu || r.top >= innerHeight || r.bottom <= 0) continue; vu = true;
-    const p = doux(s.el.id, avance(s.el), dt, 9); st.begin(); const f = s.dessine(p, t, dt); st.resolve(); st.finish({ uBloom: niveau > 1 ? 0 : .2, uGrain: .028, uSeed: (t * 60 | 0) % 97, uVig: .42, ...f });
+    nf++; J[0] = nf * .7548776662 % 1 - .5; J[1] = nf * .5698402910 % 1 - .5;
+    const p = doux(s.el.id, avance(s.el), dt, 9), k = s === derniere ? Math.max(1 - Math.exp(-dt * 11), Math.min(1, Math.abs(p - s.p) * 4000)) : 1; // au repos l'image s'affine, en mouvement rien ne traîne
+     s.p = p; derniere = s;
+    st.begin(); const f = s.dessine(p, t, dt); st.resolve(); st.finish({ uBloom: niveau > 1 ? 0 : .2, uGrain: .022, uSeed: (t * 60 | 0) % 97, uVig: .42, uAA: E.ms || k < .4 ? 0 : 1, ...f }, st.melange(J, k));
   }
-  // qualité adaptée à la machine : on allège si l'image médiane passe sous 45 images/s
-  if (vu && depart.t && now - depart.t > 1500 && cadence.push(brut) === 50) { if (cadence.sort((a, b) => a - b)[25] > .022 && niveau < 2) { niveau++; taille(); densite(); } cadence = []; }
+  if (!vu) derniere = null;
+  // qualité adaptée à la machine : on allège sous 45 images/s ; sinon une seconde mesure, une fois la page chargée, peut l'augmenter
+  if (vu && depart.t && now - depart.t > 1500 && cadence.push(brut) === 50) { const m = cadence.sort((a, b) => a - b)[25]; cadence = []; if (m > .022 && niveau < 3) { niveau++; E.vue = 1; taille(); densite(); } else if (niveau && !E.vue) { E.vue = 1; etalonne(); } }
 }
-window.etat = () => ({ niveau, w: toile.width, h: toile.height, brins: cheveux?.count });
+window.etat = () => ({ niveau, calcul: DIM.join('x'), ms: +E.mesure?.toFixed(1), w: toile.width, h: toile.height, brins: cheveux?.count });
 
 /* -------------------------------------------------------------------- menu */
 const menu = $('#menu'), bm = $('.nav-menu');
@@ -200,8 +213,8 @@ affiche();
 
 /* ------------------------------------------- volets : le produit tourne avec la souris */
 if (matchMedia('(hover:hover)').matches && !calme) $$('[data-tour]').forEach(v => {
-  let c, x, img, n = -1; const dessine = f => { if (f !== n && img) { n = f; x.drawImage(img, f % 4 * 600, (f / 4 | 0) * 750, 600, 750, 0, 0, 600, 750); } };
-  v.addEventListener('pointerenter', async () => { if (c) return; c = document.createElement('canvas'); c.width = 600; c.height = 750; x = c.getContext('2d'); const i = await image(url(v.dataset.tour + '-tour.webp')); await i.decode(); img = i; $('.volet-image', v).append(c); dessine(6); });
+  let c, x, img, n = -1; const dessine = f => { if (f !== n && img) { n = f; x.drawImage(img, f % 4 * 900, (f / 4 | 0) * 1125, 900, 1125, 0, 0, 900, 1125); } };
+  v.addEventListener('pointerenter', async () => { if (c) return; c = document.createElement('canvas'); c.width = 900; c.height = 1125; x = c.getContext('2d'); const i = await image(url(v.dataset.tour + '-tour.webp')); await i.decode(); img = i; $('.volet-image', v).append(c); dessine(6); });
   v.addEventListener('pointermove', e => { const r = v.getBoundingClientRect(); if (img) { v.classList.add('tourne'); dessine(clamp(Math.floor((e.clientX - r.left) / r.width * 12), 0, 11)); } }); v.addEventListener('pointerleave', () => v.classList.remove('tourne'));
 });
 
@@ -210,8 +223,9 @@ $$('.aa input').forEach(i => { i.oninput = () => { i.dataset.fait = 1; i.parentN
 if (!calme) { const io = new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting) return; io.unobserve(e.target); const i = $('input', e.target), t0 = performance.now(); const f = n => { const t = clamp((n - t0) / 2200); if (i.dataset.fait) return; const v = 50 + 36 * Math.sin(t * 6.283) * (1 - t * .25); e.target.style.setProperty('--x', v + '%'); i.value = v; t < 1 && requestAnimationFrame(f); }; requestAnimationFrame(f); }), { threshold: .55 }); $$('.aa').forEach(a => io.observe(a)); }
 const V = [['f07069bc3b7645bcb0268723ce76a494', 617, 'Longs cheveux châtains lisses et brillants, vus de dos'], ['69285c97571c429ca8664d18b409fc73', 620, 'Avant et après, de cheveux frisottés à lisses'], ['dc0eb8e0911d4ee78c7280e480d72da7', 614, 'Longs cheveux bruns lisses, vus de dos'], ['77ea522edac04080b50b6496f3c621ad', -1, 'Avant et après, longs cheveux noirs'], ['01adb768f8174ba1b04ba92dca63337a', 618, 'Avant et après, carré lisse'], ['afd3b50620bd4f7bacfa6275053ba82a', 612, 'Cheveux bruns lisses en mouvement'], ['d1a296ca7cca430399eb5ba59dccd607', -2, 'Après le soin, longs cheveux châtains souples'], ['014ab073456c4c13b328989f7e086481', 615, 'Carré auburn lisse au soleil']];
 const bande = $('.bande'), CDN = 'https://cdn.shopify.com/', num = { '-1': '103176264', '-2': '103176263' }; let pause = calme;
-bande.innerHTML = V.map(([id, n, d]) => `<video muted loop playsinline preload="none" aria-label="${d}" poster="${CDN}s/files/1/0997/0135/8930/files/preview_images/${id}.thumbnail.0000000000_480x.jpg" data-src="${CDN}videos/c/vp/${id}/${id}.HD-1080p-2.5Mbps-${num[n] || '103182' + n}.mp4"></video>`).join('');
-const films = $$('video', bande), joue = v => { v.src ||= v.dataset.src; v.play().catch(() => {}); };
+bande.innerHTML = V.map(([id, n, d]) => `<video muted loop playsinline preload="none" aria-label="${d}" data-affiche="${CDN}s/files/1/0997/0135/8930/files/preview_images/${id}.thumbnail.0000000000_900x.jpg" data-src="${CDN}videos/c/vp/${id}/${id}.HD-1080p-2.5Mbps-${num[n] || '103182' + n}.mp4"></video>`).join('');
+const films = $$('video', bande); { const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.poster = e.target.dataset.affiche; io.unobserve(e.target); } }), { rootMargin: '900px' }); films.forEach(v => io.observe(v)); }
+const joue = v => { v.src ||= v.dataset.src; v.play().catch(() => {}); };
 const iv = new IntersectionObserver(es => es.forEach(e => { e.target.vu = e.isIntersecting; e.isIntersecting && !pause ? joue(e.target) : e.target.pause(); }), { threshold: .35 }); films.forEach(v => { iv.observe(v); });
 const bp = $('[data-pause]'), etatPause = o => { pause = o; bp.textContent = o ? 'Lire les vidéos' : 'Mettre en pause'; bp.setAttribute('aria-pressed', o); films.forEach(v => v.vu && !o ? joue(v) : v.pause()); }; bp.onclick = () => etatPause(!pause); if (calme) etatPause(true);
 const pas = d => bande.scrollBy({ left: d * (films[0].offsetWidth + 20) * 2, behavior: calme ? 'auto' : 'smooth' }); $('[data-recule]').onclick = () => pas(-1); $('[data-avance]').onclick = () => pas(1);
@@ -234,7 +248,7 @@ function resultat() {
   if (but === 0) R.push('Jusqu’à 4 mois de cheveux lisses, quand le protocole est respecté.'); if (but === 1) R.push('Kératine, acide hyaluronique, protéines de soie : le soin renforce la fibre et l’hydrate en profondeur.'); if (but === 2) R.push('Le lissage d’abord, puis une pose de Bo.tox par semaine pour l’entretenir.');
   if (gene === 0) R.push(but === 1 ? 'Le Bo.tox a un effet anti-frisottis.' : 'Les frisottis partent avec le lissage, même par temps humide selon nos clientes.'); if (gene === 1 && but !== 1) R.push('Si tes cheveux cassent, parles-en à Anissa avant de lisser.'); if (gene === 2) R.push(but === 1 ? 'Une pose de 30 minutes minimum, une fois par semaine.' : 'Ensuite, 5 minutes chrono le matin.');
   if (couleur === 1 && but !== 1) R.push('Coloration sans ammoniaque uniquement, 48 h d’écart de préférence. La couleur peut perdre 1 à 2 tons.'); if (couleur === 2) R.push(but === 1 ? 'Il convient aux cheveux décolorés.' : 'Cheveux décolorés : demande l’avis d’Anissa avant de lisser.'); if (type >= 2 && but !== 1) R.push('Sur cheveux bouclés ou frisés, travaille des mèches très fines au fer.');
-  corps.innerHTML = `<div class="resultat"><img src="${url(P[k].i + '.webp')}" alt="${P[k].n}" width="1200" height="1500"><div><h3 tabindex="-1">${P[k].n}</h3><ul>${R.map(r => `<li>${r}</li>`).join('')}</ul><div class="prix">${euro(P[k].p)} <s>${euro(P[k].a)}</s></div><div class="actions"><button class="btn" type="button" data-ajout="${k}">Ajouter au panier</button><a class="lien" href="https://ma.sochoucosmetics.com/page-accueil" target="_blank" rel="noopener">Diagnostic complet offert</a></div><div class="suivi"><button type="button" data-reprise>Recommencer</button></div></div></div>`;
+  corps.innerHTML = `<div class="resultat"><img src="${url(P[k].i + '.webp')}" alt="${P[k].n}" width="1600" height="2000"><div><h3 tabindex="-1">${P[k].n}</h3><ul>${R.map(r => `<li>${r}</li>`).join('')}</ul><div class="prix">${euro(P[k].p)} <s>${euro(P[k].a)}</s></div><div class="actions"><button class="btn" type="button" data-ajout="${k}">Ajouter au panier</button><a class="lien" href="https://ma.sochoucosmetics.com/page-accueil" target="_blank" rel="noopener">Diagnostic complet offert</a></div><div class="suivi"><button type="button" data-reprise>Recommencer</button></div></div></div>`;
   $('h3', corps).focus({ preventScroll: true });
 }
 corps.onclick = e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.c) { rep.push(+b.dataset.c); question(); } else if ('retour' in b.dataset) { rep.pop(); question(); } else if ('reprise' in b.dataset) { rep = []; question(); } };

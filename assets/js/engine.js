@@ -46,7 +46,8 @@ export function texture(gl, src, o = {}) {
   const e = src && gl.getExtension('EXT_texture_filter_anisotropic'); if (e) gl.texParameterf(gl.TEXTURE_2D, e.TEXTURE_MAX_ANISOTROPY_EXT, 8);
   return t;
 }
-export const image = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+// réseau instable : cinq essais, de plus en plus espacés
+export const image = (src, n = 0) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = n ? src + '?e=' + n : src; }).catch(e => { if (n > 4) throw e; return new Promise(ok => setTimeout(ok, 700 * 2 ** n)).then(() => image(src, n + 1)); });
 
 const NOISE = `
 float h1(float n){return fract(sin(n*127.1)*43758.5453);}
@@ -59,7 +60,7 @@ float n2(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h2(i)
 const HAIR_VS = () => `
 layout(location=0) in vec2 aUV; layout(location=1) in vec4 aS; layout(location=2) in vec4 aT;
 uniform mat4 uVP,uModel; uniform vec3 uEye; uniform float uTime,uFrizz,uW,uTop,uBot,uClumps,uPull,uPix,uThick,uOpen,uOpenC,uWind,uDepth,uGrow,uTwist,uTaper,uSplit,uWave;
-uniform vec4 uIron; uniform sampler2D uSmooth; uniform vec4 uSmoothBox; uniform bool uUseSmooth; uniform int uShape; uniform sampler2D uPath; uniform float uPathN;
+uniform vec4 uIron; uniform sampler2D uSmooth; uniform vec4 uSmoothBox; uniform bool uUseSmooth; uniform int uShape; uniform sampler2D uPath; uniform float uPathN; uniform vec2 uFrange; uniform float uDebut; uniform bool uFen; uniform vec4 uSw; uniform vec3 uHaut; // uHaut : axe fixe, pour une mèche qui s'enroule sans pincement
 uniform float uBord; out float vSide; out float vAlpha; out vec2 vBord;
 ${NOISE}
 #ifdef SOMMET
@@ -72,6 +73,7 @@ float smoothAt(vec2 p){ float s=0.; if(uUseSmooth){ vec2 q=(p-uSmoothBox.xy)/uSm
   // front de lissage : uIron = (axe 0:y 1:x, position, douceur, sens)
   if(uIron.z>0.){ float c=uIron.x<.5?p.y:p.x; float jag=(n1((uIron.x<.5?p.x:p.y)*7.)-.5)*uIron.z*.8; s=max(s,smoothstep(-uIron.z,uIron.z,(c-uIron.y+jag)*uIron.w)); }
   return clamp(s,0.,1.); }
+float pathW(float v){ float x=clamp(v,0.,1.)*(uPathN-1.),i=floor(x); return mix(texelFetch(uPath,ivec2(int(i),0),0).w,texelFetch(uPath,ivec2(int(min(i+1.,uPathN-1.)),0),0).w,x-i); }
 vec3 pathP(float v){ float x=clamp(v,0.,1.)*(uPathN-1.); float i=floor(x),f=x-i; vec3 a=texelFetch(uPath,ivec2(int(i),0),0).xyz,b=texelFetch(uPath,ivec2(int(min(i+1.,uPathN-1.)),0),0).xyz; return mix(a,b,f); }
 float g_f;
 vec3 strand(float v){
@@ -79,16 +81,17 @@ vec3 strand(float v){
   float t=uTime;
   if(uShape==1){
     vec3 c=pathP(v), d=normalize(pathP(v+.006)-pathP(v-.006));
-    vec3 up=abs(d.z)>.9?vec3(1,0,0):vec3(0,0,1); vec3 X=normalize(cross(up,d)), Z=cross(d,X);
+    vec3 up=uHaut.y>0.?uHaut:abs(d.z)>.9?vec3(1,0,0):vec3(0,0,1); vec3 X=normalize(cross(up,d)), Z=cross(d,X);
     float prof=mix(1.,smoothstep(0.,.10,v)*(1.-uTaper*smoothstep(.55,1.,v)),step(.001,uTaper));
-    float ang=aS.x*6.2831+uTwist*v+ .5*sin(v*5.+a*6.28), r=sqrt(aS.y)*uW*prof*(1.+.10*sin(v*9.+b*6.));
+    if(uFen){ float lo=(v-uDebut)/max(uGrow-uDebut,.001); prof=smoothstep(0.,.16,lo)*(1.-uTaper*smoothstep(.62,1.,lo)); } // uFen : la mèche glisse le long du chemin
+    float ang=aS.x*6.2831+uTwist*v+ .5*sin(v*5.+a*6.28), r=sqrt(aS.y)*uW*prof*pathW(v)*(1.+.10*sin(v*9.+b*6.));
     float f=uFrizz*(1.-smoothAt(c.xy)); g_f=f;
     r*=1.+f*(.35+1.6*pow(aT.x,6.));
     vec3 p=c+X*cos(ang)*r+Z*sin(ang)*r*uDepth;
     float w=uWave*(.7+.8*aS.w); float q=f*uW*(.08+.50*pow(aT.x,3.));
     p+=(X*sin(w*.31*v+a*6.28)+Z*cos(w*.27*v+a*9.))*f*uW*.28;
     p+=X*q*sin(w*v+aT.z*6.28)+Z*q*cos(w*v+aT.w*6.28);
-    p+=X*uW*.05*sin(v*7.+t*.6+a*6.);
+    p+=X*uW*.05*sin(v*7.+t*.6+a*6.)*(uFen?prof:1.);
     return p;
   }
   float X=(aS.x-.5)*uW, layer=aS.y;
@@ -99,6 +102,7 @@ vec3 strand(float v){
   x+=(.085*sin(y*.85+X*.55+t*.32)+.040*sin(y*1.9-X*.9-t*.41+b*1.5))*wind;
   float z=(layer-.5)*uDepth + .10*sin(X*1.7+y*.6+t*.2)*uDepth*2.;
   z+=(.16*sin(y*1.25+.6+X*.3)+.05*sin(cid*2.4))*uDepth*1.4;
+  if(uSw.x!=0.){ float q=pow(max(v,0.),uSw.w), ph=uSw.y-uSw.z*v+(aT.x-.5)*.16+(a-.5)*.22; x+=uSw.x*q*sin(ph); z+=uSw.x*.35*q*cos(ph); y+=abs(uSw.x)*.16*q*q*sin(ph)*sin(ph); }
   float f=uFrizz*(1.-smoothAt(vec2(x,y))); g_f=f;
   // ondulation par mèche, crêpage par cheveu, cheveux fous
   float w1=5.5+5.*b, ph=a*6.28+cid*1.7;
@@ -118,11 +122,12 @@ vec3 strand(float v){
   return vec3(x,y,z);
 }
 void main(){
-  float v=aUV.x*uGrow, e=.004;
+  float v=aUV.x*uGrow; float lg=uGrow-uDebut; if(uFrange.x+uFrange.y+uDebut>0.) v=mix(uDebut+lg*uFrange.x*aS.w,uGrow-lg*uFrange.y*aT.y*aT.y,aUV.x); // bouts effilés, chaque cheveu a sa longueur
+  float e=uShape==1&&v>.99?-.004:.004; // au bout du chemin, la tangente se prend en arrière
   vec3 q1=strand(v+e), q0=strand(v), p=q0;
-  mat3 m=mat3(uModel); p=(uModel*vec4(p,1.)).xyz; vec3 T=normalize(m*(q1-q0));
+  mat3 m=mat3(uModel); p=(uModel*vec4(p,1.)).xyz; vec3 T=normalize(m*(q1-q0))*sign(e);
   vec3 V=normalize(uEye-p); vec3 side=normalize(cross(T,V)+vec3(1e-5));
-  float dist=length(uEye-p), px=uPix*dist, w=uThick*(.65+.7*aT.y)*(1.-.75*smoothstep(.82,1.,aUV.x)*(uShape==1?1.:.3));
+  float dist=length(uEye-p), px=uPix*dist, w=uThick*(.65+.7*aT.y)*(1.-.75*smoothstep(.82,1.,aUV.x)*(uShape==1?1.:.3))*(uFen?smoothstep(0.,.07,aUV.x):1.);
   float hw=max(w,px*.55); vAlpha=clamp(w/hw,.0,1.);
   p+=side*aUV.y*(hw+uBord*px);
   float cid=floor(aS.x*uClumps+(aS.z-.5)*.7), cf=fract(aS.x*uClumps+(aS.z-.5)*.7);
@@ -185,7 +190,7 @@ export function Hair(gl, count, seg = 40, seed = 7, sommet = false) {
   buf(S, 1, 4, 1); buf(T, 2, 4, 1); gl.bindVertexArray(null);
   const blank = texture(gl, null, { w: 1, h: 1, data: new Uint8Array(4) });
   const def = { uModel: M4.trs([0, 0, 0]), uTime: 0, uFrizz: 1, uW: 4, uTop: 1.6, uBot: -1.6, uClumps: 46, uPull: .5, uPix: .001, uBord: 0, uThick: .0016, uOpen: 0, uOpenC: 0, uWind: 1, uDepth: .3, uGrow: 1, uTwist: 0, uTaper: 0, uSplit: 0, uWave: 34,
-    uIron: [0, 0, 0, 1], uSmooth: blank, uSmoothBox: [0, 0, 1, 1], uUseSmooth: false, uShape: 0, uShape2: 0, uPath: blank, uPathN: 2,
+    uIron: [0, 0, 0, 1], uSmooth: blank, uSmoothBox: [0, 0, 1, 1], uUseSmooth: false, uShape: 0, uShape2: 0, uPath: blank, uPathN: 2, uHaut: [0, 0, 0], uFrange: [0, 0], uDebut: 0, uFen: false, uSw: [0, 0, 0, 1.5],
     uRoot: [.0060, .0034, .0024], uTip: [.025, .0132, .0078], uSpecA: [.65, .455, .275], uSpecB: [.225, .115, .055], uL1: [-1.0, 1.7, 3.4], uL1c: [1, .95, .88], uL2: [2.8, -2.2, 2.6], uL2c: [.26, .16, .09], uL3: [0, 9, -9], uL3c: [0, 0, 0],
     uRough: 1, uAmb: .35, uExpo: 1, uFade: 1, uShade: [0, 1, 0, 0], uOmbre: [0, 0, 1, 1], uOmbreK: 0, uFog: [-99, -98] };
   return { count, draw(o, n = count) {
@@ -194,7 +199,7 @@ export function Hair(gl, count, seg = 40, seed = 7, sommet = false) {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (seg + 1) * 2, n); gl.disable(gl.BLEND); gl.bindVertexArray(null);
   } };
 }
-export function pathTexture(gl, pts) { const d = new Float32Array(pts.length * 4); pts.forEach((p, i) => d.set([p[0], p[1], p[2] || 0, 1], i * 4)); const t = texture(gl, null, { w: pts.length, h: 1, i: gl.RGBA32F, t: gl.FLOAT, data: d }); gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); return t; }
+export function pathTexture(gl, pts) { const d = new Float32Array(pts.length * 4); pts.forEach((p, i) => d.set([p[0], p[1], p[2] || 0, p[3] ?? 1], i * 4)); const t = texture(gl, null, { w: pts.length, h: 1, i: gl.RGBA32F, t: gl.FLOAT, data: d }); gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); return t; }
 
 /* ---------------------------------------------------------------- flacons */
 // Studio analytique : des boîtes à lumière définies en azimut / élévation, floutées par la rugosité.
@@ -318,14 +323,19 @@ vec4 lis(vec2 p){ vec4 m=texture(uT,p); if(uAA<.5) return m; vec2 e=1./vec2(text
 vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
 void main(){ vec4 t=lis(u); vec2 hq=(u-uHalo.xy)/uHalo.zw; vec3 c=t.rgb+mix(uBg,uBgC,exp(-dot(hq,hq)))*(1.-clamp(t.a,0.,1.)); c+=(texture(uB,u).rgb*.55+texture(uB2,u).rgb*.45)*uBloom; vec2 d=u-.5; c*=1.-uVig*smoothstep(.1,.9,dot(d,d)*2.); c=aces(c*uExpo); c=pow(c,vec3(1./2.2)); float l=dot(c,vec3(.3,.6,.1)); c=mix(vec3(l),c,uSat);
  vec3 g=fract(vec3(gl_FragCoord.xyx)*.1031+uSeed*.137); g+=dot(g,g.yzx+33.33); c+=(fract((g.x+g.y)*g.z)-.5)*uGrain; o=vec4(c,1); }`;
+// rendu léger, affichage net : chaque image calculée est décalée d'une fraction de pixel et remplit une grille plus fine
+const TEMPS_FS = `in vec2 u; out vec4 o; uniform sampler2D uT,uH; uniform vec2 uJ; uniform float uK;
+void main(){ vec2 R=vec2(textureSize(uT,0)),q=u*R-uJ,c=floor(q)+.5,d=q-c; float v=smoothstep(.3,.9,uK);
+ vec4 n=mix(texelFetch(uT,ivec2(clamp(c,vec2(0),R-1.)),0),texture(uT,q/R),v); o=mix(texture(uH,u),n,min(1.,uK*mix(1.6*exp(-3.*dot(d,d)),1.,v))); }`;
 export function Stage(gl, w, h, { msaa = 4, half = true } = {}) {
-  const hf = half && gl.getExtension('EXT_color_buffer_float'), F = hf ? [gl.RGBA16F, gl.HALF_FLOAT] : [gl.RGBA8, gl.UNSIGNED_BYTE];
-  gl.getExtension('OES_texture_float_linear'); const blur = program(gl, POST_VS, BLUR_FS), fin = program(gl, POST_VS, FIN_FS), copy = program(gl, POST_VS, 'in vec2 u; out vec4 o; uniform sampler2D uT; uniform float uK; void main(){o=texture(uT,u)*uK;}'), empty = gl.createVertexArray();
+  const hf = half && (gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float')), F = hf ? [gl.RGBA16F, gl.HALF_FLOAT] : [gl.RGBA8, gl.UNSIGNED_BYTE];
+  gl.getExtension('OES_texture_float_linear'); const blur = program(gl, POST_VS, BLUR_FS), fin = program(gl, POST_VS, FIN_FS), temps = program(gl, POST_VS, TEMPS_FS), copy = program(gl, POST_VS, 'in vec2 u; out vec4 o; uniform sampler2D uT; uniform float uK; void main(){o=texture(uT,u)*uK;}'), empty = gl.createVertexArray();
   let S = {}; const kill = [];
   const tgt = (w, h) => { const t = texture(gl, null, { w, h, i: F[0], t: F[1] }), f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); kill.push(() => { gl.deleteTexture(t); gl.deleteFramebuffer(f); }); return { t, f, w, h }; };
   const st = {
-    resize(W, H, ech = msaa) {
-      while (kill.length) kill.pop()(); S = { w: W, h: H }; const n = Math.min(msaa = ech, gl.getParameter(gl.MAX_SAMPLES)), rb = (d, f) => { gl.bindRenderbuffer(gl.RENDERBUFFER, d); n ? gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, f, W, H) : gl.renderbufferStorage(gl.RENDERBUFFER, f, W, H); };
+    // W, H : image calculée ; LW, LH : grille d'affichage
+    resize(W, H, ech = msaa, LW = W, LH = H) {
+      while (kill.length) kill.pop()(); S = { w: W, h: H, LW, LH }; const n = Math.min(msaa = ech, gl.getParameter(gl.MAX_SAMPLES)), rb = (d, f) => { gl.bindRenderbuffer(gl.RENDERBUFFER, d); n ? gl.renderbufferStorageMultisample(gl.RENDERBUFFER, n, f, W, H) : gl.renderbufferStorage(gl.RENDERBUFFER, f, W, H); };
       S.res = tgt(W, H); if (!n) { const d = gl.createRenderbuffer(); S.ms = S.res.f; gl.bindFramebuffer(gl.FRAMEBUFFER, S.ms); rb(d, gl.DEPTH_COMPONENT24); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, d); kill.push(() => gl.deleteRenderbuffer(d)); } else {
       S.ms = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, S.ms); const c = gl.createRenderbuffer(), d = gl.createRenderbuffer();
       rb(c, F[0]); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, c);
@@ -336,6 +346,8 @@ export function Stage(gl, w, h, { msaa = 4, half = true } = {}) {
     begin() { gl.bindFramebuffer(gl.FRAMEBUFFER, S.ms); gl.viewport(0, 0, S.w, S.h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); },
     // k = poids de la sous-image ; first efface l'accumulation
     accum(k, first) { S.acc ||= tgt(S.w, S.h); if (first) { gl.bindFramebuffer(gl.FRAMEBUFFER, S.acc.f); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); } st.quad(copy, { uT: S.res.t, uK: k }, S.acc, true); return S.acc.t; },
+    // j : décalage de la caméra en pixels ; k : part de la nouvelle image dans le mélange
+    melange(j, k) { if (!S.m0) { S.m0 = tgt(S.LW, S.LH); S.m1 = tgt(S.LW, S.LH); k = 1; } [S.m0, S.m1] = [S.m1, S.m0]; st.quad(temps, { uT: S.res.t, uH: S.m1.t, uJ: j, uK: k }, S.m0); return S.m0.t; },
     resolve() { if (!msaa) return; gl.bindFramebuffer(gl.READ_FRAMEBUFFER, S.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, S.res.f); gl.blitFramebuffer(0, 0, S.w, S.h, 0, 0, S.w, S.h, gl.COLOR_BUFFER_BIT, gl.NEAREST); },
     quad(p, u, t, add) { gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.f : null); gl.viewport(0, 0, t ? t.w : gl.drawingBufferWidth, t ? t.h : gl.drawingBufferHeight); gl.disable(gl.DEPTH_TEST); add ? (gl.enable(gl.BLEND), gl.blendFunc(gl.ONE, gl.ONE)) : gl.disable(gl.BLEND); p.use(); p.set(u); gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.BLEND); gl.bindVertexArray(null); },
     finish(o = {}, src = S.res.t) {
