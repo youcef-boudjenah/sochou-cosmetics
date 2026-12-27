@@ -232,7 +232,7 @@ const PROD_FS = `
 in vec3 vP,vN,vL; in vec2 vUV; in float vM; out vec4 o;
 uniform vec3 uEye,uGold,uInk; uniform sampler2D uLabel; uniform float uExpo,uFade,uMirror,uFloor,uFoil,uFoilRough,uGloss,uWrap,uMirrorFade; ${STUDIO}${NOISE}
 void main(){
-  vec3 N=normalize(vN), V=normalize(uEye-vP); if(dot(N,V)<0.) N=-N; vec3 R=reflect(-V,N); float nv=max(dot(N,V),0.), F=pow(1.-nv,5.);
+  vec3 N=normalize(vN), V=normalize(uEye-vP); if(dot(N,V)<0.) N=-N; vec3 R=reflect(-V,N); float nv=clamp(dot(N,V),0.,1.), F=pow(1.-nv,5.);
   vec3 c; float a=1.;
   if(vM>.5&&vM<1.5){ // métal doré du bouchon
     vec3 g=studio(R,.05); c=g*mix(uGold,vec3(1.),F*.7)+uGold*.012;
@@ -324,9 +324,9 @@ export function bottle250(gl, label) {
 export function jar(gl, label) {
   const arc = (cx, cy, r, a0, a1, n = 10) => Array.from({ length: n + 1 }, (_, i) => { const a = a0 + (a1 - a0) * i / n; return [cx + r * Math.cos(a), cy + r * Math.sin(a)]; }), h = Math.PI / 2;
   const seg = [
-    { m: 0, pts: [[0, .02], [.7, .02], [.84, 0], ...arc(.885, .11, .11, -h, 0, 14), [.997, .188]] },
+    { m: 0, pts: [[0, .02], [.7, .02], [.84, 0], ...arc(.885, .11, .11, -h, 0, 14), [.997, .20]] },
     { m: 2, pts: [[1, .191], [1, 2.249]], uv: [.191, 2.249] },
-    { m: 0, pts: [[.998, 2.250], [.998, 2.36], ...arc(.950, 2.36, .048, 0, h), [.90, 2.408]] },
+    { m: 0, pts: [[.998, 2.24], [.998, 2.36], ...arc(.950, 2.36, .048, 0, h), [.90, 2.408]] },
     { m: 3, pts: [[.925, 2.40], [.925, 2.44]] },
     { m: 0, pts: [[.90, 2.424], ...arc(.952, 2.440, .016, -h, 0, 6), [.968, 2.72], ...arc(.916, 2.72, .052, 0, h, 12), [.90, 2.772], [.86, 2.766], [0, 2.766]] },
   ];
@@ -335,7 +335,7 @@ export function jar(gl, label) {
 
 /* ---------------------------------------------------------------- image finale */
 const POST_VS = `const vec2 q[3]=vec2[3](vec2(-1,-1),vec2(3,-1),vec2(-1,3)); out vec2 u; void main(){u=q[gl_VertexID]*.5+.5;gl_Position=vec4(q[gl_VertexID],0,1);}`;
-const BLUR_FS = `in vec2 u; out vec4 o; uniform sampler2D uT; uniform vec2 uD; uniform float uTh; void main(){ vec3 c=vec3(0); float w=0.; for(int i=-6;i<=6;i++){ float g=exp(-float(i*i)/14.); vec3 s=texture(uT,u+uD*float(i)).rgb; if(uTh>0.) s*=smoothstep(uTh,uTh*2.4,max(s.r,max(s.g,s.b))); c+=s*g; w+=g; } o=vec4(c/w,1); }`;
+const BLUR_FS = `in vec2 u; out vec4 o; uniform sampler2D uT; uniform vec2 uD; uniform float uTh; void main(){ vec3 c=vec3(0); float w=0.; for(int i=-6;i<=6;i++){ float g=exp(-float(i*i)/14.); vec3 s=clamp(texture(uT,u+uD*float(i)).rgb,0.,1e3); if(uTh>0.) s*=smoothstep(uTh,uTh*2.4,max(s.r,max(s.g,s.b))); c+=s*g; w+=g; } o=vec4(c/w,1); }`;
 const FIN_FS = `in vec2 u; out vec4 o; uniform sampler2D uT,uB,uB2; uniform float uBloom,uGrain,uSeed,uVig,uExpo,uSat; uniform vec3 uBg,uBgC; uniform vec4 uHalo; uniform float uAA; ${NOISE}
 // contours adoucis d'après l'opacité quand le multi-échantillonnage est coupé : le texte des étiquettes reste net
 vec4 lis(vec2 p){ vec4 m=texture(uT,p); if(uAA<.5) return m; vec2 e=1./vec2(textureSize(uT,0));
@@ -351,7 +351,7 @@ void main(){ vec4 t=lis(u); vec2 hq=(u-uHalo.xy)/uHalo.zw; vec2 d=u-.5; float al
 // rendu léger, affichage net : chaque image calculée est décalée d'une fraction de pixel et remplit une grille plus fine
 const TEMPS_FS = `in vec2 u; out vec4 o; uniform sampler2D uT,uH; uniform vec2 uJ; uniform float uK;
 void main(){ vec2 R=vec2(textureSize(uT,0)),q=u*R-uJ,c=floor(q)+.5,d=q-c; float v=smoothstep(.3,.9,uK);
- vec4 n=mix(texelFetch(uT,ivec2(clamp(c,vec2(0),R-1.)),0),texture(uT,q/R),v); o=mix(texture(uH,u),n,min(1.,uK*mix(1.6*exp(-3.*dot(d,d)),1.,v))); }`;
+ vec4 n=clamp(mix(texelFetch(uT,ivec2(clamp(c,vec2(0),R-1.)),0),texture(uT,q/R),v),0.,1e3); o=mix(texture(uH,u),n,min(1.,uK*mix(1.6*exp(-3.*dot(d,d)),1.,v))); }`;
 export function Stage(gl, w, h, { msaa = 4, half = true } = {}) {
   const hf = half && (gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float')), F = hf ? [gl.RGBA16F, gl.HALF_FLOAT] : [gl.RGBA8, gl.UNSIGNED_BYTE];
   gl.getExtension('OES_texture_float_linear'); const blur = program(gl, POST_VS, BLUR_FS), fin = program(gl, POST_VS, FIN_FS), temps = program(gl, POST_VS, TEMPS_FS), copy = program(gl, POST_VS, 'in vec2 u; out vec4 o; uniform sampler2D uT; uniform float uK; void main(){o=texture(uT,u)*uK;}'), empty = gl.createVertexArray();
