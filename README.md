@@ -5,7 +5,7 @@ Refonte non officielle du site de SOCHOÜ Cosmetics, en HTML, CSS et JavaScript 
 - `index.html` : la page
 - `assets/css/site.css` : les styles
 - `assets/js/engine.js` : le moteur WebGL2 (cheveux et flacons 3D)
-- `assets/js/site.js` : les scènes au défilement, le panier, le diagnostic
+- `assets/js/site.js` : les scènes au défilement, le panier, les vidéos
 
 Aucune installation. En local : `python -m http.server`, puis ouvrir `http://localhost:8000`.
 
